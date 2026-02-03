@@ -81,11 +81,13 @@ const generateRackData = (rackId: string, rackName: string): Rack => {
 const RackScene = ({
   racks,
   onSelectUnit,
-  selectedUnit
+  selectedUnit,
+  leakLocation
 }: {
   racks: Rack[];
   onSelectUnit: (unit: ServerUnit | null, rackId: string | null) => void;
   selectedUnit: ServerUnit | null;
+  leakLocation: string | null;
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<any>(null);
@@ -95,6 +97,7 @@ const RackScene = ({
   const unitMeshesRef = useRef<Map<string, any>>(new Map());
   const pulledOutUnitRef = useRef<string | null>(null); // rackId-unitId 형식
   const animatingRef = useRef<boolean>(false);
+  const leakParticleRef = useRef<any>(null);
   const racksDataRef = useRef<Rack[]>(racks);
 
   // racks 데이터 업데이트
@@ -451,6 +454,101 @@ const RackScene = ({
         }
       });
 
+      // 누수선 생성 (벽면을 따라 한 바퀴 연결)
+      const leakLineY = ceilingHeight / 2; // 바닥과 천장 중간 높이
+      const leakLineThickness = 0.06;
+      const wallOffset = 0.05; // 벽에서 약간 띄움
+
+      // 4개 벽면 (뒤쪽 -> 오른쪽 -> 앞쪽 -> 왼쪽)
+      const leakWalls = [
+        { id: "A1", type: "back", x1: -10, x2: 10, z: -6 + wallOffset, labelX: 0, labelZ: -6 + 0.1, rotY: 0 },
+        { id: "A2", type: "right", z1: -6, z2: 6, x: 10 - wallOffset, labelX: 10 - 0.1, labelZ: 0, rotY: Math.PI / 2 },
+        { id: "A3", type: "front", x1: 10, x2: -10, z: 6 - wallOffset, labelX: 0, labelZ: 6 - 0.1, rotY: Math.PI },
+        { id: "A4", type: "left", z1: 6, z2: -6, x: -10 + wallOffset, labelX: -10 + 0.1, labelZ: 0, rotY: -Math.PI / 2 },
+      ];
+
+      // 누수선 재질 (노란색, 발광)
+      const leakLineMat = new BABYLON.StandardMaterial("leakLineMat", scene);
+      leakLineMat.diffuseColor = new BABYLON.Color3(1, 0.85, 0);
+      leakLineMat.emissiveColor = new BABYLON.Color3(0.6, 0.5, 0);
+
+      leakWalls.forEach(wall => {
+        let leakLine;
+
+        if (wall.type === "back" || wall.type === "front") {
+          // 가로 벽 (x 방향)
+          const length = Math.abs(wall.x2 - wall.x1);
+          leakLine = BABYLON.MeshBuilder.CreateBox(`leakLine-${wall.id}`, {
+            width: length,
+            height: leakLineThickness,
+            depth: leakLineThickness,
+          }, scene);
+          leakLine.position = new BABYLON.Vector3((wall.x1 + wall.x2) / 2, leakLineY, wall.z);
+        } else {
+          // 세로 벽 (z 방향)
+          const length = Math.abs(wall.z2 - wall.z1);
+          leakLine = BABYLON.MeshBuilder.CreateBox(`leakLine-${wall.id}`, {
+            width: leakLineThickness,
+            height: leakLineThickness,
+            depth: length,
+          }, scene);
+          leakLine.position = new BABYLON.Vector3(wall.x, leakLineY, (wall.z1 + wall.z2) / 2);
+        }
+
+        leakLine.material = leakLineMat;
+        glowLayer.addIncludedOnlyMesh(leakLine);
+
+        // 라벨 (각 선 중앙 위, 항상 카메라를 바라봄)
+        const labelPlane = BABYLON.MeshBuilder.CreatePlane(`leakLabel-${wall.id}`, {
+          width: 0.6,
+          height: 0.3,
+        }, scene);
+        labelPlane.position = new BABYLON.Vector3(wall.labelX, leakLineY + 0.3, wall.labelZ);
+        labelPlane.billboardMode = BABYLON.Mesh.BILLBOARDMODE_ALL;
+
+        const labelTexture = new BABYLON.DynamicTexture(`leakLabelTex-${wall.id}`, { width: 128, height: 64 }, scene, false);
+        labelTexture.hasAlpha = true;
+        const ctx = labelTexture.getContext();
+        ctx.fillStyle = "rgba(0, 0, 0, 0.85)";
+        ctx.fillRect(0, 0, 128, 64);
+        ctx.strokeStyle = "#FFD700";
+        ctx.lineWidth = 3;
+        ctx.strokeRect(2, 2, 124, 60);
+        ctx.font = "bold 36px Arial";
+        ctx.fillStyle = "#FFD700";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(wall.id, 64, 32);
+        labelTexture.update();
+
+        const labelMat = new BABYLON.StandardMaterial(`leakLabelMat-${wall.id}`, scene);
+        labelMat.diffuseTexture = labelTexture;
+        labelMat.emissiveTexture = labelTexture;
+        labelMat.opacityTexture = labelTexture;
+        labelMat.disableLighting = true;
+        labelMat.backFaceCulling = false;
+        labelPlane.material = labelMat;
+      });
+
+      // 코너 연결부 (4개 모서리)
+      const corners = [
+        { x: -10 + wallOffset, z: -6 + wallOffset },
+        { x: 10 - wallOffset, z: -6 + wallOffset },
+        { x: 10 - wallOffset, z: 6 - wallOffset },
+        { x: -10 + wallOffset, z: 6 - wallOffset },
+      ];
+
+      corners.forEach((corner, i) => {
+        const cornerBox = BABYLON.MeshBuilder.CreateBox(`leakCorner-${i}`, {
+          width: leakLineThickness * 2,
+          height: leakLineThickness * 2,
+          depth: leakLineThickness * 2,
+        }, scene);
+        cornerBox.position = new BABYLON.Vector3(corner.x, leakLineY, corner.z);
+        cornerBox.material = leakLineMat;
+        glowLayer.addIncludedOnlyMesh(cornerBox);
+      });
+
       // 유닛 클릭 애니메이션
       const animateUnit = (unitKey: string, pullOut: boolean) => {
         if (animatingRef.current) return;
@@ -595,6 +693,7 @@ const RackScene = ({
 
 export default function IDCPage() {
   const router = useRouter();
+  const canvasContainerRef = useRef<HTMLDivElement>(null);
   const [racks, setRacks] = useState<Rack[]>([]);
   const [selectedUnit, setSelectedUnit] = useState<ServerUnit | null>(null);
   const [selectedRackId, setSelectedRackId] = useState<string | null>(null);
@@ -607,6 +706,22 @@ export default function IDCPage() {
     }
     setLoading(false);
   }, [router]);
+
+  // canvas 컨테이너에서 wheel 이벤트 시 페이지 스크롤 방지
+  useEffect(() => {
+    const container = canvasContainerRef.current;
+    if (!container) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+    };
+
+    container.addEventListener("wheel", handleWheel, { passive: false });
+
+    return () => {
+      container.removeEventListener("wheel", handleWheel);
+    };
+  }, []);
 
   useEffect(() => {
     const rackData = [
@@ -758,7 +873,11 @@ export default function IDCPage() {
             </div>
           </div>
 
-          <div className="flex-1 overflow-hidden" style={{ background: "radial-gradient(ellipse at center, #0a1520 0%, #050a0f 100%)" }}>
+          <div
+            ref={canvasContainerRef}
+            className="flex-1 overflow-hidden relative"
+            style={{ background: "radial-gradient(ellipse at center, #0a1520 0%, #050a0f 100%)" }}
+          >
             {racks.length > 0 ? (
               <RackScene
                 racks={racks}
@@ -770,6 +889,36 @@ export default function IDCPage() {
                 <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-cyan-400"></div>
               </div>
             )}
+
+            {/* 우측 상단 상태 아이콘 */}
+            <div className="absolute top-4 right-4 flex gap-3">
+              {/* 누수 */}
+              <div className="flex flex-col items-center bg-black/70 rounded-lg p-2 min-w-[60px]">
+                <svg className="w-6 h-6 text-cyan-400" fill="currentColor" viewBox="0 0 24 24">
+                  <path d="M12 2c-5.33 4.55-8 8.48-8 11.8 0 4.98 3.8 8.2 8 8.2s8-3.22 8-8.2c0-3.32-2.67-7.25-8-11.8zm0 18c-3.35 0-6-2.57-6-6.2 0-2.34 1.95-5.44 6-9.14 4.05 3.7 6 6.79 6 9.14 0 3.63-2.65 6.2-6 6.2z"/>
+                </svg>
+                <span className="text-[10px] text-gray-300 mt-1">누수</span>
+                <span className="text-xs font-bold text-green-400">정상</span>
+              </div>
+
+              {/* 화재 */}
+              <div className="flex flex-col items-center bg-black/70 rounded-lg p-2 min-w-[60px]">
+                <svg className="w-6 h-6 text-orange-500" fill="currentColor" viewBox="0 0 24 24">
+                  <path d="M12 12.9l-2.13 2.09c-.56.56-.87 1.29-.87 2.07C9 18.68 10.35 20 12 20s3-1.32 3-2.94c0-.78-.31-1.52-.87-2.07L12 12.9zm0-10.9l-3.41 5.42c-.78 1.24-1.26 2.65-1.42 4.09-.14 1.28.1 2.59.71 3.75l.14.27 2.13-2.09c.56-.56.87-1.29.87-2.07 0-.78-.31-1.52-.87-2.07L12 7.2l2.13 2.09c-.56.56-.87 1.29-.87 2.07 0 .78.31 1.52.87 2.07l2.13 2.09.14-.27c.61-1.16.85-2.47.71-3.75-.16-1.44-.64-2.85-1.42-4.09L12 2z"/>
+                </svg>
+                <span className="text-[10px] text-gray-300 mt-1">화재</span>
+                <span className="text-xs font-bold text-green-400">정상</span>
+              </div>
+
+              {/* 온도 */}
+              <div className="flex flex-col items-center bg-black/70 rounded-lg p-2 min-w-[60px]">
+                <svg className="w-6 h-6 text-red-400" fill="currentColor" viewBox="0 0 24 24">
+                  <path d="M15 13V5c0-1.66-1.34-3-3-3S9 3.34 9 5v8c-1.21.91-2 2.37-2 4 0 2.76 2.24 5 5 5s5-2.24 5-5c0-1.63-.79-3.09-2-4zm-4-8c0-.55.45-1 1-1s1 .45 1 1h-1v1h1v2h-1v1h1v2h-2V5z"/>
+                </svg>
+                <span className="text-[10px] text-gray-300 mt-1">온도</span>
+                <span className="text-xs font-bold text-yellow-400">24°C</span>
+              </div>
+            </div>
           </div>
         </main>
 

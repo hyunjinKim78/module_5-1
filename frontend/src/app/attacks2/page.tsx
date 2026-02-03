@@ -103,6 +103,7 @@ const generateRandomAttacks = (count: number, startId: number = 0): AttackData[]
 export default function Attacks2Page() {
   const router = useRouter();
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const canvasContainerRef = useRef<HTMLDivElement>(null);
   const [attacks, setAttacks] = useState<AttackData[]>([]);
   const [selectedAttack, setSelectedAttack] = useState<AttackData | null>(null);
   const [hoveredLabel, setHoveredLabel] = useState<string | null>(null);
@@ -144,6 +145,22 @@ export default function Attacks2Page() {
       router.push("/login");
     }
   }, [router]);
+
+  // canvas 컨테이너에서 wheel 이벤트 시 페이지 스크롤 방지
+  useEffect(() => {
+    const container = canvasContainerRef.current;
+    if (!container) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+    };
+
+    container.addEventListener("wheel", handleWheel, { passive: false });
+
+    return () => {
+      container.removeEventListener("wheel", handleWheel);
+    };
+  }, []);
 
   // 초기 공격 데이터 생성
   useEffect(() => {
@@ -490,7 +507,7 @@ export default function Attacks2Page() {
           {/* 2D 지도 + 공격 목록 */}
           <div className="flex-1 flex overflow-hidden">
             {/* 2D 지도 */}
-            <div className="flex-1 relative bg-gray-900">
+            <div ref={canvasContainerRef} className="flex-1 relative bg-gray-900">
               <canvas ref={canvasRef} className="w-full h-full" />
 
               {/* 범례 */}

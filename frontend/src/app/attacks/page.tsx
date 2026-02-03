@@ -205,6 +205,7 @@ const generateRandomAttacks = (count: number, startId: number = 0): AttackData[]
 export default function AttacksPage() {
   const router = useRouter();
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const canvasContainerRef = useRef<HTMLDivElement>(null);
   const [attacks, setAttacks] = useState<AttackData[]>([]);
   const [selectedAttack, setSelectedAttack] = useState<AttackData | null>(null);
   const engineRef = useRef<any>(null);
@@ -271,6 +272,22 @@ export default function AttacksPage() {
       router.push("/login");
     }
   }, [router]);
+
+  // canvas 컨테이너에서 wheel 이벤트 시 페이지 스크롤 방지
+  useEffect(() => {
+    const container = canvasContainerRef.current;
+    if (!container) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+    };
+
+    container.addEventListener("wheel", handleWheel, { passive: false });
+
+    return () => {
+      container.removeEventListener("wheel", handleWheel);
+    };
+  }, []);
 
   // 공격 시각화 추가 함수
   const addAttackVisualization = useCallback((attack: AttackData) => {
@@ -1000,7 +1017,7 @@ export default function AttacksPage() {
           {/* 3D 지구본 + 공격 목록 */}
           <div className="flex-1 flex overflow-hidden">
             {/* 3D 지구본 */}
-            <div className="flex-1 relative">
+            <div ref={canvasContainerRef} className="flex-1 relative">
               <canvas ref={canvasRef} className="w-full h-full" />
 
               {/* 범례 */}
